@@ -92,6 +92,73 @@ public with sharing class LinkEaseController {
         return downloadUrl;
     }
 
+    /** Embeddable SharePoint preview URL for a file in this record's folder. */
+    @AuraEnabled
+    public static String getFilePreviewUrl(Id recordId, String itemId) {
+        if (recordId == null || String.isBlank(itemId)) throwHandled('Select a file to preview.');
+        SharePoint_Config__mdt config = getConfig();
+        if (config == null || String.isBlank(config.Drive_Id__c)) {
+            throwHandled('SharePoint is not configured. Contact your administrator.');
+        }
+        assertItemBelongsToRecord(recordId, itemId, config);
+        String previewUrl;
+        try {
+            previewUrl = SharePointGraphClient.getPreviewUrl(config.Drive_Id__c, itemId);
+        } catch (Exception exceptionRecord) {
+            throwHandled('Preview is not available for this file. ' + exceptionRecord.getMessage());
+        }
+        return previewUrl;
+    }
+
+    /** Version history for one file, newest first. The first entry is the current version. */
+    @AuraEnabled
+    public static List<FileVersion> getFileVersions(Id recordId, String itemId) {
+        if (recordId == null || String.isBlank(itemId)) throwHandled('Select a file to view its versions.');
+        SharePoint_Config__mdt config = getConfig();
+        if (config == null || String.isBlank(config.Drive_Id__c)) {
+            throwHandled('SharePoint is not configured. Contact your administrator.');
+        }
+        assertItemBelongsToRecord(recordId, itemId, config);
+        List<SharePointGraphClient.DriveItemVersion> graphVersions;
+        try {
+            graphVersions = SharePointGraphClient.listVersions(config.Drive_Id__c, itemId);
+        } catch (Exception exceptionRecord) {
+            throwHandled('Could not load versions: ' + exceptionRecord.getMessage());
+        }
+        List<FileVersion> result = new List<FileVersion>();
+        for (SharePointGraphClient.DriveItemVersion graphVersion : graphVersions) {
+            FileVersion version = new FileVersion();
+            version.id = graphVersion.id;
+            version.lastModifiedDateTime = graphVersion.lastModifiedDateTime;
+            version.lastModifiedBy = graphVersion.lastModifiedBy;
+            version.size = graphVersion.size;
+            result.add(version);
+        }
+        result.sort();
+        for (Integer index = 0; index < result.size(); index++) result[index].isCurrent = index == 0;
+        return result;
+    }
+
+    /** Short-lived download URL for an older version of a file in this record's folder. */
+    @AuraEnabled
+    public static String getFileVersionDownloadUrl(Id recordId, String itemId, String versionId) {
+        if (recordId == null || String.isBlank(itemId) || String.isBlank(versionId)) {
+            throwHandled('Select a file version to download.');
+        }
+        SharePoint_Config__mdt config = getConfig();
+        if (config == null || String.isBlank(config.Drive_Id__c)) {
+            throwHandled('SharePoint is not configured. Contact your administrator.');
+        }
+        assertItemBelongsToRecord(recordId, itemId, config);
+        String downloadUrl;
+        try {
+            downloadUrl = SharePointGraphClient.getVersionDownloadUrl(config.Drive_Id__c, itemId, versionId);
+        } catch (Exception exceptionRecord) {
+            throwHandled('This version is unavailable for download. ' + exceptionRecord.getMessage());
+        }
+        return downloadUrl;
+    }
+
     /** Deletes files selected in the LinkEase folder currently shown to the user. */
     @AuraEnabled
     public static void deleteFiles(Id recordId, String folderItemId, List<String> itemIds) {
@@ -300,7 +367,9 @@ public with sharing class LinkEaseController {
         for (String folderId : folderIds) {
             String uploadUrl;
             try {
-                uploadUrl = SharePointGraphClient.createUploadSession(config.Drive_Id__c, folderId, fileName, 'rename');
+                // 'replace' = uploading a file with an existing name adds a new
+                // version to that file in SharePoint instead of creating "name 1.ext".
+                uploadUrl = SharePointGraphClient.createUploadSession(config.Drive_Id__c, folderId, fileName, 'replace');
             } catch (Exception exceptionRecord) {
                 throwHandled('Could not start the SharePoint upload: ' + exceptionRecord.getMessage());
             }
@@ -530,6 +599,34 @@ public with sharing class LinkEaseController {
     }
     public class DirectUploadSessionResult {
         @AuraEnabled public List<String> uploadUrls { get; set; }
+    }
+
+    /** Sorts newest first by SharePoint version label ("3.0" > "2.1" > "2.0" > "1.10" > "1.9"). */
+    public class FileVersion implements Comparable {
+        @AuraEnabled public String id { get; set; }
+        @AuraEnabled public String lastModifiedDateTime { get; set; }
+        @AuraEnabled public String lastModifiedBy { get; set; }
+        @AuraEnabled public Long size { get; set; }
+        @AuraEnabled public Boolean isCurrent { get; set; }
+
+        public Integer compareTo(Object other) {
+            List<Integer> mine = versionParts(id);
+            List<Integer> theirs = versionParts(((FileVersion) other).id);
+            for (Integer index = 0; index < 2; index++) {
+                if (mine[index] != theirs[index]) return mine[index] > theirs[index] ? -1 : 1;
+            }
+            return 0;
+        }
+    }
+
+    private static List<Integer> versionParts(String versionId) {
+        List<Integer> parts = new List<Integer>{ 0, 0 };
+        if (String.isBlank(versionId)) return parts;
+        List<String> pieces = versionId.split('\\.');
+        for (Integer index = 0; index < pieces.size() && index < 2; index++) {
+            if (pieces[index].isNumeric()) parts[index] = Integer.valueOf(pieces[index]);
+        }
+        return parts;
     }
     public class UploadChunkResult {
         @AuraEnabled public Boolean success { get; set; }

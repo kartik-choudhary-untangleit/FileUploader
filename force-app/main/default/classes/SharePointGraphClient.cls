@@ -137,6 +137,103 @@ public with sharing class SharePointGraphClient {
         return response.getBody();
     }
 
+    /**
+     * Returns a short-lived embeddable preview URL (Graph driveItem: preview)
+     * suitable for an iframe. Works for PDFs, Office files, images and most
+     * common formats; Graph returns an error for types it cannot render.
+     */
+    public static String getPreviewUrl(String driveId, String itemId) {
+        if (String.isBlank(driveId) || String.isBlank(itemId)) {
+            throw new SharePointException('Drive ID and item ID are required.');
+        }
+        HttpRequest request = new HttpRequest();
+        request.setEndpoint(NAMED_CREDENTIAL + '/v1.0/drives/' + EncodingUtil.urlEncode(driveId, 'UTF-8')
+            + '/items/' + EncodingUtil.urlEncode(itemId, 'UTF-8') + '/preview');
+        request.setMethod('POST');
+        request.setHeader('Content-Type', 'application/json');
+        request.setHeader('Accept', 'application/json');
+        request.setTimeout(TIMEOUT_MS);
+        request.setBody('{}');
+        HttpResponse response = new Http().send(request);
+        if (response.getStatusCode() != 200) {
+            throw new SharePointException('SharePoint cannot preview this file. HTTP '
+                + response.getStatusCode() + '.');
+        }
+        Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(response.getBody());
+        String previewUrl = stringValue(body.get('getUrl'));
+        if (String.isBlank(previewUrl)) {
+            throw new SharePointException('SharePoint did not return a preview for this file.');
+        }
+        return previewUrl;
+    }
+
+    public class DriveItemVersion {
+        public String id { get; set; }
+        public String lastModifiedDateTime { get; set; }
+        public String lastModifiedBy { get; set; }
+        public Long size { get; set; }
+    }
+
+    /**
+     * Lists a file's version history. SharePoint keeps a new version every time
+     * a file is uploaded with conflictBehavior=replace; the current version is
+     * included in the list.
+     */
+    public static List<DriveItemVersion> listVersions(String driveId, String itemId) {
+        if (String.isBlank(driveId) || String.isBlank(itemId)) {
+            throw new SharePointException('Drive ID and item ID are required.');
+        }
+        HttpRequest request = new HttpRequest();
+        request.setEndpoint(NAMED_CREDENTIAL + '/v1.0/drives/' + EncodingUtil.urlEncode(driveId, 'UTF-8')
+            + '/items/' + EncodingUtil.urlEncode(itemId, 'UTF-8') + '/versions');
+        request.setMethod('GET');
+        request.setHeader('Accept', 'application/json');
+        request.setTimeout(TIMEOUT_MS);
+        HttpResponse response = new Http().send(request);
+        if (response.getStatusCode() != 200) {
+            throw new SharePointException('Could not load SharePoint file versions. HTTP '
+                + response.getStatusCode() + ': ' + response.getBody());
+        }
+        Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(response.getBody());
+        List<DriveItemVersion> versions = new List<DriveItemVersion>();
+        List<Object> values = (List<Object>) body.get('value');
+        if (values == null) return versions;
+        for (Object value : values) {
+            Map<String, Object> raw = (Map<String, Object>) value;
+            DriveItemVersion version = new DriveItemVersion();
+            version.id = stringValue(raw.get('id'));
+            version.lastModifiedDateTime = stringValue(raw.get('lastModifiedDateTime'));
+            version.lastModifiedBy = displayNameFrom(raw.get('lastModifiedBy'));
+            version.size = longValue(raw.get('size'));
+            versions.add(version);
+        }
+        return versions;
+    }
+
+    /**
+     * Returns Graph's short-lived, pre-authenticated download URL for an older
+     * file version. Graph answers /versions/{id}/content with a 302 redirect;
+     * Apex does not follow redirects, so the Location header is the URL.
+     */
+    public static String getVersionDownloadUrl(String driveId, String itemId, String versionId) {
+        if (String.isBlank(driveId) || String.isBlank(itemId) || String.isBlank(versionId)) {
+            throw new SharePointException('Drive ID, item ID, and version ID are required.');
+        }
+        HttpRequest request = new HttpRequest();
+        request.setEndpoint(NAMED_CREDENTIAL + '/v1.0/drives/' + EncodingUtil.urlEncode(driveId, 'UTF-8')
+            + '/items/' + EncodingUtil.urlEncode(itemId, 'UTF-8')
+            + '/versions/' + EncodingUtil.urlEncode(versionId, 'UTF-8') + '/content');
+        request.setMethod('GET');
+        request.setTimeout(TIMEOUT_MS);
+        HttpResponse response = new Http().send(request);
+        Integer status = response.getStatusCode();
+        if ((status == 301 || status == 302 || status == 303 || status == 307)
+            && String.isNotBlank(response.getHeader('Location'))) {
+            return response.getHeader('Location');
+        }
+        throw new SharePointException('Could not retrieve the SharePoint file version. HTTP ' + status + '.');
+    }
+
     public static DriveItem createFolder(
         String driveId,
         String parentItemId,

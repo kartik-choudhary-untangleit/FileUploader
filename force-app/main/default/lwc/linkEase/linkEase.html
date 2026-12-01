@@ -1,116 +1,348 @@
 <template>
     <div class="link-ease-shell">
         <textarea class="clipboard-fallback" aria-hidden="true" tabindex="-1"></textarea>
+
+        <!-- Header -->
         <header class="page-header">
-            <div class="header-title"><span class="linkease-icon" aria-hidden="true"><lightning-icon icon-name="utility:link" size="small"></lightning-icon></span><div><h1>LinkEase</h1><span class="sync-pill"><span class="sync-dot"></span>Synced</span></div></div>
-            <div class="header-actions"><span class="sharepoint-connected" title="SharePoint connected"><span class="sharepoint-logo" aria-hidden="true">S</span><span>Connected</span></span><button class="open-sharepoint-button" type="button" onclick={openInSharePoint} title="Open selected file or current folder in SharePoint"><lightning-icon icon-name="utility:open" size="x-small"></lightning-icon><span>Open in SharePoint</span></button></div>
+            <div class="header-title">
+                <span class="linkease-icon" aria-hidden="true"><lightning-icon icon-name="utility:link" size="x-small"></lightning-icon></span>
+                <div>
+                    <h1>LinkEase</h1>
+                    <span class={syncPillClass} title={syncTitle} role="status" aria-live="polite"><span class="sync-dot"></span>{syncLabel}</span>
+                </div>
+            </div>
+            <div class="header-actions">
+                <span class={connectionClass} title={connectionTitle}><span class="sharepoint-logo" aria-hidden="true">S</span><span>{connectionLabel}</span></span>
+                <button class={refreshButtonClass} type="button" onclick={handleRefreshClick} disabled={isLoadingFiles} aria-label="Refresh files" title="Refresh files">
+                    <lightning-icon icon-name="utility:refresh" size="xx-small"></lightning-icon>
+                </button>
+                <button class="ghost-button" type="button" onclick={openInSharePoint} title="Open selected file or current folder in SharePoint">
+                    <lightning-icon icon-name="utility:new_window" size="xx-small"></lightning-icon><span>Open in SharePoint</span>
+                </button>
+            </div>
         </header>
-        <!-- Breadcrumbs hidden for now (commented out, not removed). Uncomment to restore folder path navigation. -->
+
+        <!-- Folder path -->
         <nav class="breadcrumb" aria-label="SharePoint folder path">
+            <lightning-icon class="breadcrumb-home" icon-name="utility:open_folder" size="xx-small"></lightning-icon>
             <template for:each={breadcrumbs} for:item="crumb" for:index="index">
                 <span key={crumb.id} class="breadcrumb-item">
                     <template if:true={crumb.isCurrent}><span class="breadcrumb-current">{crumb.name}</span></template>
                     <template if:false={crumb.isCurrent}><button class="breadcrumb-link" type="button" data-id={crumb.id} data-index={index} onclick={handleBreadcrumbClick}>{crumb.name}</button></template>
-                    <template if:false={crumb.isLast}><span class="breadcrumb-sep" aria-hidden="true">&rsaquo;</span></template>
+                    <template if:false={crumb.isLast}><span class="breadcrumb-sep" aria-hidden="true">/</span></template>
                 </span>
             </template>
         </nav>
-       
 
-        <lightning-card class="files-card">
-            <div class="link-ease-panel">
-                <section class="summary-grid" aria-label="Current folder summary"><article class="summary-card"><span>Files</span><strong>{currentFileCount}</strong><small>in this SharePoint folder</small></article><article class="summary-card"><span>Storage used</span><strong>{currentFolderSizeLabel}</strong><small>files currently visible</small></article><article class="summary-card"><span>Location</span><strong>SharePoint</strong><small>{currentFolderLabel}</small></article></section>
+        <div class="link-ease-panel">
+            <!-- Summary -->
+            <section class="summary-grid" aria-label="Current folder summary">
+                <article class="summary-card">
+                    <span class="summary-icon summary-icon--files" aria-hidden="true"><lightning-icon icon-name="utility:file" size="x-small"></lightning-icon></span>
+                    <div><span>Files</span><strong>{currentFileCount}</strong></div>
+                </article>
+                <article class="summary-card">
+                    <span class="summary-icon summary-icon--storage" aria-hidden="true"><lightning-icon icon-name="utility:database" size="x-small"></lightning-icon></span>
+                    <div><span>Storage used</span><strong>{currentFolderSizeLabel}</strong></div>
+                </article>
+                <article class="summary-card">
+                    <span class="summary-icon summary-icon--location" aria-hidden="true"><lightning-icon icon-name="utility:location" size="x-small"></lightning-icon></span>
+                    <div><span>Location</span><strong title={currentFolderLabel}>{currentFolderLabel}</strong></div>
+                </article>
+            </section>
 
-                <template if:true={showUploadModal}>
-                    <section class="upload-modal-backdrop" role="presentation" onclick={handleModalBackdropClick}>
-                        <div class="upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-modal-title" onclick={stopModalPropagation}>
-                            <div class="modal-header" id="upload-modal-title">Upload Files</div>
-                            <div class="modal-body">
-                                <template if:true={hasFiles}>
-                                    <ul class="upload-progress-list" aria-label="Upload progress">
-                                        <template for:each={modalFiles} for:item="file">
-                                            <li key={file.id}>
-                                                <lightning-icon icon-name="utility:file" size="small"></lightning-icon>
-                                                <div class="upload-file-details"><span>{file.name}</span><small>{file.sizeLabel}</small></div>
-                                                <div class="progress-track"><span class="progress-fill" style={file.progressStyle}></span></div>
-                                                <span class="progress-value">{file.progress}%</span>
-                                                <template if:true={file.isComplete}><lightning-icon class="upload-check" icon-name="utility:success" size="small"></lightning-icon></template>
-                                            </li>
-                                        </template>
-                                    </ul>
-                                </template>
-                                <template if:false={hasFiles}>
-                                    <div class="modal-drop-zone" ondragover={handleDragOver} ondragleave={handleDragLeave} ondrop={handleDrop}>
-                                        <input class="modal-file-input" type="file" multiple disabled={isUploading} onchange={handleFileChange} aria-label="Select files to upload" />
-                                        <span class="modal-select-label"><lightning-icon icon-name="utility:upload" size="x-small"></lightning-icon> Select Files</span><p>or drop files here</p>
-                                    </div>
-                                </template>
-                            </div>
-                            <div class="modal-footer">
-                                <template if:true={uploadComplete}><lightning-button label="Done" onclick={finishUpload}></lightning-button></template>
-                                <template if:false={uploadComplete}><lightning-button label="Cancel" onclick={closeUploadModal} disabled={isUploading}></lightning-button></template>
-                            </div>
-                        </div>
-                    </section>
-                </template>
-
-                <template if:true={isUploading}><lightning-spinner alternative-text="Uploading files to SharePoint" size="small"></lightning-spinner><p class="slds-text-body_small slds-m-top_small">{uploadStatus}</p></template>
-
-                <template if:true={canUploadToCurrentFolder}>
-                    <section class="upload-panel upload-canvas" aria-label="Upload files" ondragover={handleDragOver} ondragleave={handleDragLeave} ondrop={handleDrop}>
-                        <lightning-input class="hidden-file-input" type="file" label="Upload files" variant="label-hidden" multiple disabled={isUploading} onchange={handleFileChange}></lightning-input>
-                        <div class="upload-canvas-prompt"><lightning-icon icon-name="utility:upload" size="small"></lightning-icon><strong>Drag files here, or browse</strong><span>Maximum file size: 50 MB</span><lightning-button label="Browse files" variant="brand" onclick={focusFileInput} disabled={isUploading}></lightning-button></div>
-                        <template if:true={hasFiles}>
-                            <ul class="selected-files" aria-label="Selected files"><template for:each={files} for:item="file"><li key={file.name}><span class="selected-file-name">{file.name}</span><span class="selected-file-size">{file.sizeLabel}</span></li></template></ul>
-                            <div class="upload-action compact-upload-action"><lightning-button variant="brand" label="Upload to SharePoint" onclick={handleUpload} disabled={uploadDisabled}></lightning-button></div>
-                        </template>
-                    </section>
-                </template>
-                <template if:false={canUploadToCurrentFolder}>
-                    <div class="upload-restricted" role="status">This folder is view-only from the Account record. Return to the Account folder to upload files.</div>
-                </template>
-
-                <div class="library-section">
-                    <template if:true={libraryErrorMessage}><div class="error-banner" role="alert"><lightning-icon icon-name="utility:error" size="x-small"></lightning-icon><span>{libraryErrorMessage}</span><button type="button" onclick={handleRefresh}>Retry</button></div></template>
-                    <div class="library-viewbar">
-                        <div class="search-box"><lightning-icon icon-name="utility:search" size="x-small"></lightning-icon><input type="search" placeholder="Search all files..." value={searchTerm} oninput={handleSearch} aria-label="Search files" /></div>
-                        <div class="filter-group" role="group" aria-label="File filters"><template for:each={filterOptions} for:item="filter"><button key={filter.key} class={filter.className} type="button" data-filter={filter.key} onclick={handleFilter}>{filter.label}</button></template></div>
-                        <div class="view-toggle" role="group" aria-label="Library view"><button class="icon-button" type="button" onclick={setListView} aria-label="List view"><lightning-icon icon-name="utility:list" size="xx-small"></lightning-icon></button><button class="icon-button" type="button" onclick={setGridView} aria-label="Grid view"><lightning-icon icon-name="utility:apps" size="xx-small"></lightning-icon></button></div>
+            <!-- Upload entry point -->
+            <template if:true={canUploadToCurrentFolder}>
+                <section class="upload-canvas" aria-label="Upload files" ondragover={handleDragOver} ondragleave={handleDragLeave} ondrop={handleDrop}>
+                    <span class="upload-canvas-icon" aria-hidden="true"><lightning-icon icon-name="utility:upload" size="x-small"></lightning-icon></span>
+                    <div class="upload-canvas-text">
+                        <strong>Drag files here to upload</strong>
+                        <span>Up to 50 MB per file · Same file name saves a new version</span>
                     </div>
-                    <template if:true={showBulkActions}><div class="bulk-bar" role="toolbar" aria-label="Selected file actions"><span>{selectedCount} selected</span><template if:true={showBulkDownload}><button type="button" onclick={downloadSelectedFile}>Download</button></template><button type="button" onclick={copyLink}>Copy link</button><button type="button" onclick={deleteSelectedFiles}>Delete</button></div></template>
-                    <template if:true={isPreparingFolders}><div class="folder-preparing" role="status"><lightning-icon icon-name="utility:sync" size="x-small"></lightning-icon><span>{folderPreparationMessage}</span></div></template>
-                    <template if:true={isLoadingFiles}><lightning-spinner alternative-text="Loading SharePoint files" size="small"></lightning-spinner></template>
-                    <template if:true={hasLibraryRows}>
+                    <button class="primary-button" type="button" onclick={focusFileInput} disabled={isUploading}>
+                        <lightning-icon icon-name="utility:upload" size="xx-small"></lightning-icon><span>Upload files</span>
+                    </button>
+                </section>
+            </template>
+            <template if:false={canUploadToCurrentFolder}>
+                <div class="upload-restricted" role="status">
+                    <lightning-icon icon-name="utility:lock" size="xx-small"></lightning-icon>
+                    <span>This folder is view-only from the Account record. Return to the Account folder to upload files.</span>
+                </div>
+            </template>
+
+            <!-- Library -->
+            <div class="library-section">
+                <template if:true={libraryErrorMessage}>
+                    <div class="error-banner" role="alert"><lightning-icon icon-name="utility:error" size="x-small"></lightning-icon><span>{libraryErrorMessage}</span><button type="button" onclick={handleRefresh}>Retry</button></div>
+                </template>
+
+                <div class="library-viewbar">
+                    <div class="search-box">
+                        <lightning-icon icon-name="utility:search" size="xx-small"></lightning-icon>
+                        <input type="search" placeholder="Search files and folders" value={searchTerm} oninput={handleSearch} aria-label="Search files" />
+                    </div>
+                    <div class="filter-group" role="group" aria-label="File filters">
+                        <template for:each={filterOptions} for:item="filter">
+                            <button key={filter.key} class={filter.className} type="button" data-filter={filter.key} onclick={handleFilter}>{filter.label}</button>
+                        </template>
+                    </div>
+                    <div class="view-toggle" role="group" aria-label="Library view">
+                        <button class={listViewButtonClass} type="button" onclick={setListView} aria-label="List view" title="List view"><lightning-icon icon-name="utility:list" size="xx-small"></lightning-icon></button>
+                        <button class={gridViewButtonClass} type="button" onclick={setGridView} aria-label="Grid view" title="Grid view"><lightning-icon icon-name="utility:apps" size="xx-small"></lightning-icon></button>
+                    </div>
+                </div>
+
+                <template if:true={showBulkActions}>
+                    <div class="bulk-bar" role="toolbar" aria-label="Selected file actions">
+                        <span class="bulk-count">{selectedCount} selected</span>
+                        <template if:true={showBulkDownload}>
+                            <button type="button" class="bulk-action" onclick={openPreviewForSelected}><lightning-icon icon-name="utility:preview" size="xx-small"></lightning-icon>Preview</button>
+                            <button type="button" class="bulk-action" onclick={downloadSelectedFile}><lightning-icon icon-name="utility:download" size="xx-small"></lightning-icon>Download</button>
+                            <button type="button" class="bulk-action" onclick={openVersionsForSelected}><lightning-icon icon-name="utility:clock" size="xx-small"></lightning-icon>Versions</button>
+                        </template>
+                        <button type="button" class="bulk-action" onclick={copyLink}><lightning-icon icon-name="utility:link" size="xx-small"></lightning-icon>Copy link</button>
+                        <button type="button" class="bulk-action bulk-action--danger" onclick={deleteSelectedFiles}><lightning-icon icon-name="utility:delete" size="xx-small"></lightning-icon>Delete</button>
+                    </div>
+                </template>
+
+                <template if:true={isPreparingFolders}>
+                    <div class="folder-preparing" role="status"><lightning-icon icon-name="utility:sync" size="x-small"></lightning-icon><span>{folderPreparationMessage}</span></div>
+                </template>
+                <template if:true={isLoadingFiles}>
+                    <div class="loading-area"><lightning-spinner alternative-text="Loading SharePoint files" size="small"></lightning-spinner></div>
+                </template>
+
+                <template if:true={hasLibraryRows}>
                     <template if:true={isListView}>
                         <div class="table-wrap">
                             <table class="library-table" style={tableStyle}>
                                 <colgroup><template for:each={columnStyles} for:item="column"><col key={column.index} style={column.style}></col></template></colgroup>
                                 <thead><tr>
-                                    <th scope="col"><span class="column-heading"><input type="checkbox" checked={allFilesSelected} onchange={handleSelectAllFiles} aria-label="Select all files" /><lightning-icon icon-name="utility:file" size="xx-small"></lightning-icon>Name</span><button class="column-resizer" type="button" data-index="0" onmousedown={handleResizeStart} aria-label="Resize Name column" title="Drag to resize Name column"></button></th>
-                                    <th scope="col"><span class="column-heading">File Type</span><button class="column-resizer" type="button" data-index="1" onmousedown={handleResizeStart} aria-label="Resize File Type column" title="Drag to resize File Type column"></button></th>
-                                    <th scope="col"><span class="column-heading">Modified</span><button class="column-resizer" type="button" data-index="2" onmousedown={handleResizeStart} aria-label="Resize Modified column" title="Drag to resize Modified column"></button></th>
-                                    <th scope="col"><span class="column-heading">Created By</span></th>
-                                    <th scope="col"><span class="column-heading">Size</span></th>
+                                    <th scope="col" aria-sort={sortHeaders.name.ariaSort}><span class="column-heading"><input type="checkbox" checked={allFilesSelected} onchange={handleSelectAllFiles} aria-label="Select all files" /><button class={sortHeaders.name.className} type="button" data-sort="name" onclick={handleSort}>Name<template if:true={sortHeaders.name.isActive}><lightning-icon icon-name={sortHeaders.name.iconName} size="xx-small"></lightning-icon></template></button></span><button class="column-resizer" type="button" data-index="0" onmousedown={handleResizeStart} aria-label="Resize Name column" title="Drag to resize Name column"></button></th>
+                                    <th scope="col" aria-sort={sortHeaders.type.ariaSort}><span class="column-heading"><button class={sortHeaders.type.className} type="button" data-sort="type" onclick={handleSort}>Type<template if:true={sortHeaders.type.isActive}><lightning-icon icon-name={sortHeaders.type.iconName} size="xx-small"></lightning-icon></template></button></span><button class="column-resizer" type="button" data-index="1" onmousedown={handleResizeStart} aria-label="Resize Type column" title="Drag to resize Type column"></button></th>
+                                    <th scope="col" aria-sort={sortHeaders.modified.ariaSort}><span class="column-heading"><button class={sortHeaders.modified.className} type="button" data-sort="modified" onclick={handleSort}>Modified<template if:true={sortHeaders.modified.isActive}><lightning-icon icon-name={sortHeaders.modified.iconName} size="xx-small"></lightning-icon></template></button></span><button class="column-resizer" type="button" data-index="2" onmousedown={handleResizeStart} aria-label="Resize Modified column" title="Drag to resize Modified column"></button></th>
+                                    <th scope="col" aria-sort={sortHeaders.modifiedBy.ariaSort}><span class="column-heading"><button class={sortHeaders.modifiedBy.className} type="button" data-sort="modifiedBy" onclick={handleSort}>Modified by<template if:true={sortHeaders.modifiedBy.isActive}><lightning-icon icon-name={sortHeaders.modifiedBy.iconName} size="xx-small"></lightning-icon></template></button></span></th>
+                                    <th scope="col" aria-sort={sortHeaders.size.ariaSort}><span class="column-heading"><button class={sortHeaders.size.className} type="button" data-sort="size" onclick={handleSort}>Size<template if:true={sortHeaders.size.isActive}><lightning-icon icon-name={sortHeaders.size.iconName} size="xx-small"></lightning-icon></template></button></span></th>
+                                    <th scope="col" class="actions-heading"><span class="slds-assistive-text">Actions</span></th>
                                 </tr></thead>
                                 <tbody>
                                     <template for:each={libraryRows} for:item="item">
                                         <tr key={item.id} class={item.rowClass} data-id={item.id} data-name={item.name} data-url={item.webUrl} data-folder={item.isFolder} onclick={handleRowSelect}>
-                                            <td><div class="name-cell"><input class="row-selector" type="checkbox" checked={item.isSelected} data-id={item.id} data-name={item.name} data-url={item.webUrl} data-folder={item.isFolder} onchange={handleSelectionChange} onclick={stopRowSelection} aria-label={item.name} /><template if:true={item.isFolder}><span class="folder-icon" aria-hidden="true"></span><button class="name-link" type="button" data-id={item.id} data-name={item.name} onclick={handleFolderOpen}>{item.name}</button></template><template if:false={item.isFolder}><span class={item.fileIconClass} aria-hidden="true"></span><template if:true={item.webUrl}><a class="name-link" href={item.webUrl} target="_blank" rel="noopener">{item.name}</a></template><template if:false={item.webUrl}><span class="name-text">{item.name}</span></template></template></div></td>
-                                            <td class="file-type-cell">{item.fileType}</td>
+                                            <td>
+                                                <div class="name-cell">
+                                                    <input class="row-selector" type="checkbox" checked={item.isSelected} data-id={item.id} data-name={item.name} data-url={item.webUrl} data-folder={item.isFolder} onchange={handleSelectionChange} onclick={stopRowSelection} aria-label={item.name} />
+                                                    <template if:true={item.isFolder}>
+                                                        <span class="folder-icon" aria-hidden="true"></span>
+                                                        <button class="name-link" type="button" data-id={item.id} data-name={item.name} onclick={handleFolderOpen}>{item.name}</button>
+                                                    </template>
+                                                    <template if:false={item.isFolder}>
+                                                        <span class={item.fileIconClass} aria-hidden="true"></span>
+                                                        <!-- Click opens the in-app preview; Ctrl/Cmd-click still opens SharePoint in a new tab. -->
+                                                        <template if:true={item.webUrl}><a class="name-link" href={item.webUrl} target="_blank" rel="noopener" data-id={item.id} data-name={item.name} data-url={item.webUrl} onclick={handlePreviewClick} title="Preview">{item.name}</a></template>
+                                                        <template if:false={item.webUrl}><button class="name-link" type="button" data-id={item.id} data-name={item.name} onclick={handlePreviewClick} title="Preview">{item.name}</button></template>
+                                                    </template>
+                                                </div>
+                                            </td>
+                                            <td><span class="type-badge">{item.fileType}</span></td>
                                             <td class="meta-cell">{item.modifiedLabel}</td>
-                                            <td><template if:true={item.lastModifiedBy}><span class="modified-by">{item.lastModifiedBy}</span></template></td>
+                                            <td class="meta-cell"><template if:true={item.lastModifiedBy}>{item.lastModifiedBy}</template></td>
                                             <td class="meta-cell">{item.sizeLabel}</td>
+                                            <td class="actions-cell">
+                                                <template if:false={item.isFolder}>
+                                                    <button class="row-action" type="button" data-id={item.id} data-name={item.name} data-url={item.webUrl} onclick={handlePreviewClick} title="Preview" aria-label={item.previewLabel}>
+                                                        <lightning-icon icon-name="utility:preview" size="xx-small"></lightning-icon>
+                                                    </button>
+                                                    <button class="row-action" type="button" data-id={item.id} data-name={item.name} onclick={handleOpenVersions} title="Version history" aria-label={item.versionsLabel}>
+                                                        <lightning-icon icon-name="utility:clock" size="xx-small"></lightning-icon>
+                                                    </button>
+                                                </template>
+                                            </td>
                                         </tr>
                                     </template>
                                 </tbody>
                             </table>
                         </div>
                     </template>
-                    <template if:true={isGridView}><div class="file-grid"><template for:each={libraryRows} for:item="item"><article key={item.id} class="file-tile" data-id={item.id} data-name={item.name} data-url={item.webUrl} data-folder={item.isFolder} onclick={handleRowSelect}><span class={item.fileIconClass} aria-hidden="true"></span><strong>{item.name}</strong><small>{item.modifiedLabel} · {item.sizeLabel}</small><template if:true={item.isFolder}><button type="button" data-id={item.id} data-name={item.name} onclick={handleFolderOpen}>Open folder</button></template></article></template></div></template>
+
+                    <template if:true={isGridView}>
+                        <div class="file-grid">
+                            <template for:each={libraryRows} for:item="item">
+                                <article key={item.id} class={item.tileClass} data-id={item.id} data-name={item.name} data-url={item.webUrl} data-folder={item.isFolder} onclick={handleRowSelect}>
+                                    <span class={item.fileIconClass} aria-hidden="true"></span>
+                                    <strong title={item.name}>{item.name}</strong>
+                                    <small>{item.modifiedLabel} · {item.sizeLabel}</small>
+                                    <div class="tile-actions">
+                                        <template if:true={item.isFolder}><button type="button" data-id={item.id} data-name={item.name} onclick={handleFolderOpen}>Open folder</button></template>
+                                        <template if:false={item.isFolder}><button type="button" data-id={item.id} data-name={item.name} data-url={item.webUrl} onclick={handlePreviewClick}>Preview</button><button type="button" data-id={item.id} data-name={item.name} onclick={handleOpenVersions}>Versions</button></template>
+                                    </div>
+                                </article>
+                            </template>
+                        </div>
                     </template>
-                    <template if:true={showNoFilesMessage}><div class="empty-state"><lightning-icon icon-name="utility:folder" size="medium"></lightning-icon><strong>This folder is empty</strong><span>Upload a file to get started.</span></div></template>
-                </div>
+                </template>
+
+                <template if:true={showNoFilesMessage}>
+                    <div class="empty-state">
+                        <span class="empty-icon" aria-hidden="true"><lightning-icon icon-name="utility:open_folder" size="small"></lightning-icon></span>
+                        <strong>Nothing here yet</strong>
+                        <span>Upload a file or change the filter to see more.</span>
+                    </div>
+                </template>
             </div>
-        </lightning-card>
+        </div>
+
+        <!-- Upload modal -->
+        <template if:true={showUploadModal}>
+            <section class="le-backdrop" role="presentation" onclick={handleModalBackdropClick}>
+                <div class="le-modal" role="dialog" aria-modal="true" aria-labelledby="upload-modal-title" tabindex="-1" onclick={stopModalPropagation} onkeydown={handleModalKeydown}>
+                    <header class="le-modal-header">
+                        <div>
+                            <h2 id="upload-modal-title">Upload files</h2>
+                            <p>To {currentFolderLabel}</p>
+                        </div>
+                        <button class="modal-close" type="button" onclick={closeUploadModal} disabled={isUploading} aria-label="Close" title="Close"><lightning-icon icon-name="utility:close" size="xx-small"></lightning-icon></button>
+                    </header>
+                    <div class="le-modal-body">
+                        <template if:true={hasFiles}>
+                            <ul class="upload-progress-list" aria-label="Upload progress">
+                                <template for:each={modalFiles} for:item="file">
+                                    <li key={file.id} class={file.rowClass}>
+                                        <span class={file.iconClass} aria-hidden="true"></span>
+                                        <div class="upload-file-main">
+                                            <div class="upload-file-line">
+                                                <span class="upload-file-name" title={file.name}>{file.name}</span>
+                                                <template if:true={file.isNewVersion}><span class="pill pill--info">New version</span></template>
+                                            </div>
+                                            <div class="progress-track"><span class="progress-fill" style={file.progressStyle}></span></div>
+                                            <small class="upload-file-meta">{file.sizeLabel} · {file.statusLabel}</small>
+                                        </div>
+                                        <span class="upload-state" aria-hidden="true">
+                                            <template if:true={file.isComplete}><lightning-icon class="state-success" icon-name="utility:success" size="x-small"></lightning-icon></template>
+                                            <template if:true={file.isFailed}><lightning-icon class="state-error" icon-name="utility:error" size="x-small"></lightning-icon></template>
+                                        </span>
+                                    </li>
+                                </template>
+                            </ul>
+                        </template>
+                        <template if:false={hasFiles}>
+                            <div class="modal-drop-zone" ondragover={handleDragOver} ondragleave={handleDragLeave} ondrop={handleDrop}>
+                                <input class="modal-file-input" type="file" multiple disabled={isUploading} onchange={handleFileChange} aria-label="Select files to upload" />
+                                <span class="drop-zone-icon" aria-hidden="true"><lightning-icon icon-name="utility:upload" size="small"></lightning-icon></span>
+                                <strong>Drop files here or <span class="drop-zone-link">browse</span></strong>
+                                <span>Up to 50 MB per file. If a file with the same name already exists, it is saved as a new version.</span>
+                            </div>
+                        </template>
+                    </div>
+                    <footer class="le-modal-footer">
+                        <template if:true={uploadComplete}><button class="primary-button" type="button" onclick={finishUpload}>Done</button></template>
+                        <template if:false={uploadComplete}><button class="secondary-button" type="button" onclick={closeUploadModal} disabled={isUploading}>{uploadCancelLabel}</button></template>
+                    </footer>
+                </div>
+            </section>
+        </template>
+
+        <!-- Delete confirmation modal -->
+        <template if:true={showDeleteModal}>
+            <section class="le-backdrop" role="presentation" onclick={cancelDelete}>
+                <div class="le-modal le-modal--small" role="alertdialog" aria-modal="true" aria-labelledby="delete-modal-title" aria-describedby="delete-modal-desc" tabindex="-1" onclick={stopModalPropagation} onkeydown={handleModalKeydown}>
+                    <div class="confirm-body">
+                        <span class="confirm-icon" aria-hidden="true"><lightning-icon icon-name="utility:delete" size="small"></lightning-icon></span>
+                        <div>
+                            <h2 id="delete-modal-title">{deleteModalTitle}</h2>
+                            <p id="delete-modal-desc">These files will be deleted from SharePoint. You can't undo this from Salesforce.</p>
+                            <ul class="confirm-file-list">
+                                <template for:each={pendingDeleteNames} for:item="name"><li key={name}>{name}</li></template>
+                            </ul>
+                            <template if:true={pendingDeleteMoreLabel}><p class="confirm-more">{pendingDeleteMoreLabel}</p></template>
+                        </div>
+                    </div>
+                    <footer class="le-modal-footer">
+                        <button class="secondary-button" type="button" onclick={cancelDelete} disabled={isDeleting}>Cancel</button>
+                        <button class="danger-button" type="button" onclick={confirmDelete} disabled={isDeleting}>{deleteButtonLabel}</button>
+                    </footer>
+                </div>
+            </section>
+        </template>
+
+        <!-- File preview modal -->
+        <template if:true={showPreviewModal}>
+            <section class="le-backdrop" role="presentation" onclick={closePreviewModal}>
+                <div class="le-modal le-modal--preview" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title" tabindex="-1" onclick={stopModalPropagation} onkeydown={handleModalKeydown}>
+                    <header class="le-modal-header preview-header">
+                        <div>
+                            <h2 id="preview-modal-title" title={previewFileName}>{previewFileName}</h2>
+                            <p>Preview from SharePoint</p>
+                        </div>
+                        <div class="preview-actions">
+                            <button class="ghost-button" type="button" onclick={downloadPreviewFile} title="Download"><lightning-icon icon-name="utility:download" size="xx-small"></lightning-icon><span>Download</span></button>
+                            <button class="ghost-button" type="button" onclick={openVersionsFromPreview} title="Version history"><lightning-icon icon-name="utility:clock" size="xx-small"></lightning-icon><span>Versions</span></button>
+                            <button class="ghost-button" type="button" onclick={openPreviewInSharePoint} title="Open in SharePoint"><lightning-icon icon-name="utility:new_window" size="xx-small"></lightning-icon><span>Open</span></button>
+                            <button class="modal-close" type="button" onclick={closePreviewModal} aria-label="Close" title="Close"><lightning-icon icon-name="utility:close" size="xx-small"></lightning-icon></button>
+                        </div>
+                    </header>
+                    <div class="preview-body">
+                        <template if:true={showPreviewSpinner}><div class="preview-loading"><lightning-spinner alternative-text="Loading preview" size="medium"></lightning-spinner></div></template>
+                        <template if:true={previewError}>
+                            <div class="preview-error">
+                                <span class="empty-icon" aria-hidden="true"><lightning-icon icon-name="utility:preview" size="small"></lightning-icon></span>
+                                <strong>Preview isn't available for this file</strong>
+                                <span>{previewError}</span>
+                                <div class="preview-error-actions">
+                                    <button class="secondary-button" type="button" onclick={reloadPreview}>Try again</button>
+                                    <button class="primary-button" type="button" onclick={openPreviewInSharePoint}>Open in SharePoint</button>
+                                </div>
+                            </div>
+                        </template>
+                        <template if:true={showPreviewFrame}>
+                            <iframe class="preview-frame" src={previewUrl} title={previewFrameTitle} onload={handlePreviewFrameLoad} allow="fullscreen"></iframe>
+                        </template>
+                    </div>
+                </div>
+            </section>
+        </template>
+
+        <!-- Version history modal -->
+        <template if:true={showVersionsModal}>
+            <section class="le-backdrop" role="presentation" onclick={closeVersionsModal}>
+                <div class="le-modal" role="dialog" aria-modal="true" aria-labelledby="versions-modal-title" tabindex="-1" onclick={stopModalPropagation} onkeydown={handleModalKeydown}>
+                    <header class="le-modal-header">
+                        <div>
+                            <h2 id="versions-modal-title">Version history</h2>
+                            <p title={versionsFileName}>{versionsFileName}</p>
+                        </div>
+                        <button class="modal-close" type="button" onclick={closeVersionsModal} aria-label="Close" title="Close"><lightning-icon icon-name="utility:close" size="xx-small"></lightning-icon></button>
+                    </header>
+                    <div class="le-modal-body versions-body">
+                        <template if:true={isLoadingVersions}><div class="loading-area"><lightning-spinner alternative-text="Loading versions" size="small"></lightning-spinner></div></template>
+                        <template if:true={versionsError}><div class="error-banner" role="alert"><lightning-icon icon-name="utility:error" size="x-small"></lightning-icon><span>{versionsError}</span><button type="button" onclick={reloadVersions}>Retry</button></div></template>
+                        <template if:true={hasVersions}>
+                            <ol class="version-list">
+                                <template for:each={versionRows} for:item="version">
+                                    <li key={version.id} class={version.rowClass}>
+                                        <span class="version-badge">v{version.id}</span>
+                                        <div class="version-main">
+                                            <div class="version-line">
+                                                <strong>{version.modifiedLabel}</strong>
+                                                <template if:true={version.isCurrent}><span class="pill pill--success">Current</span></template>
+                                            </div>
+                                            <small>{version.byLabel} · {version.sizeLabel}</small>
+                                        </div>
+                                        <button class="row-action" type="button" data-id={version.id} data-current={version.isCurrent} onclick={downloadVersion} title="Download this version" aria-label={version.downloadLabel}>
+                                            <lightning-icon icon-name="utility:download" size="xx-small"></lightning-icon>
+                                        </button>
+                                    </li>
+                                </template>
+                            </ol>
+                        </template>
+                        <template if:true={showNoVersions}><div class="empty-state empty-state--compact"><strong>No version history</strong><span>SharePoint has not recorded any versions for this file.</span></div></template>
+                    </div>
+                    <footer class="le-modal-footer">
+                        <span class="footer-hint">Upload a file with the same name to add a new version.</span>
+                        <button class="secondary-button" type="button" onclick={closeVersionsModal}>Close</button>
+                    </footer>
+                </div>
+            </section>
+        </template>
     </div>
 </template>

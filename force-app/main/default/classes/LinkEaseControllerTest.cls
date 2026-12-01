@@ -1,6 +1,59 @@
 @IsTest
 private class LinkEaseControllerTest {
     private static Set<String> contractUploadTargets;
+
+    private class DirectUploadSessionMock implements HttpCalloutMock {
+        public HttpResponse respond(HttpRequest request) {
+            System.assertEquals('POST', request.getMethod());
+            System.assert(
+                request.getEndpoint().contains('/items/account-folder:/large-linkease.pdf:/createUploadSession')
+            );
+            System.assert(
+                request.getBody().contains('"@microsoft.graph.conflictBehavior":"replace"'),
+                'Direct uploads must add a new version when a file with the same name exists.'
+            );
+            HttpResponse response = new HttpResponse();
+            response.setStatusCode(200);
+            response.setBody('{"uploadUrl":"https://upload.example.test/session"}');
+            return response;
+        }
+    }
+
+    /** Ancestry check (file-1 lives in account-folder), version list, and version content redirect. */
+    private class VersionsMock implements HttpCalloutMock {
+        public HttpResponse respond(HttpRequest request) {
+            HttpResponse response = new HttpResponse();
+            String endpoint = request.getEndpoint();
+            if (endpoint.contains('?$select=parentReference')) {
+                response.setStatusCode(200);
+                response.setBody('{"parentReference":{"id":"account-folder"}}');
+            } else if (endpoint.endsWith('/items/file-1/versions')) {
+                response.setStatusCode(200);
+                response.setBody('{"value":['
+                    + '{"id":"1.0","lastModifiedDateTime":"2026-01-01T10:00:00Z","size":100,'
+                    + '"lastModifiedBy":{"user":{"displayName":"First Author"}}},'
+                    + '{"id":"3.0","lastModifiedDateTime":"2026-03-01T10:00:00Z","size":300,'
+                    + '"lastModifiedBy":{"user":{"displayName":"Latest Author"}}},'
+                    + '{"id":"2.0","lastModifiedDateTime":"2026-02-01T10:00:00Z","size":200,'
+                    + '"lastModifiedBy":{"application":{"displayName":"SharePoint App"}}}'
+                    + ']}');
+            } else if (request.getMethod() == 'POST' && endpoint.endsWith('/items/file-1/preview')) {
+                response.setStatusCode(200);
+                response.setBody('{"getUrl":"https://tenant.sharepoint.com/_layouts/15/embed.aspx?x=1"}');
+            } else if (request.getMethod() == 'POST' && endpoint.endsWith('/items/file-3/preview')) {
+                response.setStatusCode(200);
+                response.setBody('{}');
+            } else if (endpoint.endsWith('/items/file-1/versions/1.0/content')) {
+                response.setStatusCode(302);
+                response.setHeader('Location', 'https://download.example.test/v1');
+            } else {
+                response.setStatusCode(404);
+                response.setBody('{}');
+            }
+            return response;
+        }
+    }
+
     private class UploadMock implements HttpCalloutMock {
         public HttpResponse respond(HttpRequest request) {
             System.assertEquals('PUT', request.getMethod());
@@ -171,7 +224,11 @@ private class LinkEaseControllerTest {
         Account accountRecord = new Account(
             Name = 'LinkEase Test',
             Nick_Name__c = 'LinkEase Test',
-            SharePoint_Folder_Id__c = 'account-folder'
+            SharePoint_Folder_Id__c = 'account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
 
@@ -196,7 +253,11 @@ private class LinkEaseControllerTest {
         Account accountRecord = new Account(
             Name = 'Large Upload Parent',
             Nick_Name__c = 'Large Upload Parent',
-            SharePoint_Folder_Id__c = 'account-folder'
+            SharePoint_Folder_Id__c = 'account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
 
@@ -259,7 +320,11 @@ private class LinkEaseControllerTest {
         Account accountRecord = new Account(
             Name = 'Folder Match',
             Nick_Name__c = 'Folder Match',
-            SharePoint_Folder_Id__c = 'stale-account-folder'
+            SharePoint_Folder_Id__c = 'stale-account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
 
@@ -289,7 +354,8 @@ private class LinkEaseControllerTest {
             Name = 'Contract Upload Parent',
             Nick_Name__c = 'Contract Upload Parent',
             SharePoint_Folder_Id__c = 'account-folder',
-            SharePoint_Contract_Folder_Id__c = 'account-contract-folder'
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
         Contract contractRecord = new Contract(
@@ -348,7 +414,11 @@ private class LinkEaseControllerTest {
     static void reportsSharePointUploadFailures() {
         Account accountRecord = new Account(
             Name = 'Failure Parent', Nick_Name__c = 'Failure Parent',
-            SharePoint_Folder_Id__c = 'account-folder'
+            SharePoint_Folder_Id__c = 'account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
         LinkEaseController.configOverride = new SharePoint_Config__mdt(Drive_Id__c = 'drive-id');
@@ -360,7 +430,11 @@ private class LinkEaseControllerTest {
     static void listsOnlyFilesFromTheAccountSharePointFolder() {
         Account accountRecord = new Account(
             Name = 'List Parent', Nick_Name__c = 'List Parent',
-            SharePoint_Folder_Id__c = 'account-folder'
+            SharePoint_Folder_Id__c = 'account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
         LinkEaseController.configOverride = new SharePoint_Config__mdt(Drive_Id__c = 'drive-id');
@@ -379,7 +453,11 @@ private class LinkEaseControllerTest {
     static void returnsTheAccountFolderContentsForTheLibraryView() {
         Account accountRecord = new Account(
             Name = 'Tree Parent', Nick_Name__c = 'Tree Parent',
-            SharePoint_Folder_Id__c = 'account-folder'
+            SharePoint_Folder_Id__c = 'account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
         LinkEaseController.configOverride = new SharePoint_Config__mdt(Drive_Id__c = 'drive-id');
@@ -403,7 +481,11 @@ private class LinkEaseControllerTest {
     static void listsANestedFolderWhenOpenedFromTheLibrary() {
         Account accountRecord = new Account(
             Name = 'Nested Parent', Nick_Name__c = 'Nested Parent',
-            SharePoint_Folder_Id__c = 'account-folder'
+            SharePoint_Folder_Id__c = 'account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
         LinkEaseController.configOverride = new SharePoint_Config__mdt(Drive_Id__c = 'drive-id');
@@ -442,12 +524,16 @@ private class LinkEaseControllerTest {
         Account accountRecord = new Account(
             Name = 'Direct Upload Parent',
             Nick_Name__c = 'Direct Upload Parent',
-            SharePoint_Folder_Id__c = 'account-folder'
+            SharePoint_Folder_Id__c = 'account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
 
         LinkEaseController.configOverride = new SharePoint_Config__mdt(Drive_Id__c = 'drive-id');
-        Test.setMock(HttpCalloutMock.class, new UploadSessionMock());
+        Test.setMock(HttpCalloutMock.class, new DirectUploadSessionMock());
 
         Test.startTest();
         LinkEaseController.DirectUploadSessionResult result = LinkEaseController.createDirectUploadSessions(
@@ -466,7 +552,11 @@ private class LinkEaseControllerTest {
     static void reportsAHandledErrorWhenTheDirectUploadSessionFails() {
         Account accountRecord = new Account(
             Name = 'Direct Upload Failure', Nick_Name__c = 'Direct Upload Failure',
-            SharePoint_Folder_Id__c = 'account-folder'
+            SharePoint_Folder_Id__c = 'account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
         );
         TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
         LinkEaseController.configOverride = new SharePoint_Config__mdt(Drive_Id__c = 'drive-id');
@@ -498,6 +588,131 @@ private class LinkEaseControllerTest {
         } catch (AuraHandledException exceptionRecord) {
             System.assert(exceptionRecord.getMessage().contains(expectedMessage), exceptionRecord.getMessage());
         }
+    }
+
+    private static Account insertVersionAccount() {
+        Account accountRecord = new Account(
+            Name = 'Version Parent', Nick_Name__c = 'Version Parent',
+            SharePoint_Folder_Id__c = 'account-folder',
+            // All three folder IDs set so the Account trigger does not start folder
+            // provisioning (SharePointFolderCreationJob callouts) during Test.stopTest().
+            SharePoint_Contract_Folder_Id__c = 'account-contract-folder',
+            SharePoint_Opportunities_Folder_Id__c = 'account-opportunities-folder'
+        );
+        TriggerControlHelper.isBatchRunning = true; insert accountRecord; TriggerControlHelper.isBatchRunning = false;
+        LinkEaseController.configOverride = new SharePoint_Config__mdt(Drive_Id__c = 'drive-id');
+        return accountRecord;
+    }
+
+    @IsTest
+    static void listsFileVersionsNewestFirstWithTheCurrentVersionFlagged() {
+        Account accountRecord = insertVersionAccount();
+        Test.setMock(HttpCalloutMock.class, new VersionsMock());
+
+        Test.startTest();
+        List<LinkEaseController.FileVersion> versions = LinkEaseController.getFileVersions(accountRecord.Id, 'file-1');
+        Test.stopTest();
+
+        System.assertEquals(3, versions.size());
+        System.assertEquals('3.0', versions[0].id);
+        System.assertEquals(true, versions[0].isCurrent);
+        System.assertEquals('Latest Author', versions[0].lastModifiedBy);
+        System.assertEquals('2.0', versions[1].id);
+        System.assertEquals(false, versions[1].isCurrent);
+        System.assertEquals('SharePoint App', versions[1].lastModifiedBy);
+        System.assertEquals('1.0', versions[2].id);
+        System.assertEquals(100, versions[2].size);
+    }
+
+    @IsTest
+    static void returnsAnEmbeddablePreviewUrl() {
+        Account accountRecord = insertVersionAccount();
+        Test.setMock(HttpCalloutMock.class, new VersionsMock());
+
+        Test.startTest();
+        String previewUrl = LinkEaseController.getFilePreviewUrl(accountRecord.Id, 'file-1');
+        Test.stopTest();
+
+        System.assertEquals('https://tenant.sharepoint.com/_layouts/15/embed.aspx?x=1', previewUrl);
+    }
+
+    @IsTest
+    static void reportsHandledErrorsForUnavailablePreviews() {
+        Account accountRecord = insertVersionAccount();
+        Test.setMock(HttpCalloutMock.class, new VersionsMock());
+
+        Test.startTest();
+        // file-2: Graph rejects the preview (404). file-3: Graph returns no getUrl.
+        for (String itemId : new List<String>{ 'file-2', 'file-3' }) {
+            try {
+                LinkEaseController.getFilePreviewUrl(accountRecord.Id, itemId);
+                System.assert(false, 'Expected an AuraHandledException.');
+            } catch (AuraHandledException exceptionRecord) {
+                System.assert(exceptionRecord.getMessage().contains('Preview is not available'), exceptionRecord.getMessage());
+            }
+        }
+        try {
+            LinkEaseController.getFilePreviewUrl(accountRecord.Id, '');
+            System.assert(false, 'Expected an AuraHandledException.');
+        } catch (AuraHandledException exceptionRecord) {
+            System.assert(exceptionRecord.getMessage().contains('Select a file to preview'), exceptionRecord.getMessage());
+        }
+        Test.stopTest();
+    }
+
+    @IsTest
+    static void returnsTheRedirectUrlForAnOlderVersion() {
+        Account accountRecord = insertVersionAccount();
+        Test.setMock(HttpCalloutMock.class, new VersionsMock());
+
+        Test.startTest();
+        String url = LinkEaseController.getFileVersionDownloadUrl(accountRecord.Id, 'file-1', '1.0');
+        Test.stopTest();
+
+        System.assertEquals('https://download.example.test/v1', url);
+    }
+
+    @IsTest
+    static void reportsHandledErrorsForVersionRequests() {
+        Account accountRecord = insertVersionAccount();
+        Test.setMock(HttpCalloutMock.class, new VersionsMock());
+
+        Test.startTest();
+        try {
+            LinkEaseController.getFileVersionDownloadUrl(accountRecord.Id, 'file-1', '9.0');
+            System.assert(false, 'Expected an AuraHandledException.');
+        } catch (AuraHandledException exceptionRecord) {
+            System.assert(exceptionRecord.getMessage().contains('unavailable for download'), exceptionRecord.getMessage());
+        }
+        try {
+            LinkEaseController.getFileVersions(accountRecord.Id, null);
+            System.assert(false, 'Expected an AuraHandledException.');
+        } catch (AuraHandledException exceptionRecord) {
+            System.assert(exceptionRecord.getMessage().contains('Select a file'), exceptionRecord.getMessage());
+        }
+        try {
+            LinkEaseController.getFileVersionDownloadUrl(accountRecord.Id, 'file-1', null);
+            System.assert(false, 'Expected an AuraHandledException.');
+        } catch (AuraHandledException exceptionRecord) {
+            System.assert(exceptionRecord.getMessage().contains('Select a file version'), exceptionRecord.getMessage());
+        }
+        Test.stopTest();
+    }
+
+    @IsTest
+    static void reportsAHandledErrorWhenVersionsCannotBeLoaded() {
+        Account accountRecord = insertVersionAccount();
+        Test.setMock(HttpCalloutMock.class, new VersionsMock());
+
+        Test.startTest();
+        try {
+            // file-2 passes the ancestry check but its versions endpoint returns 404.
+            LinkEaseController.getFileVersions(accountRecord.Id, 'file-2');
+            System.assert(false, 'Expected an AuraHandledException.');
+        } catch (AuraHandledException exceptionRecord) {
+            System.assert(exceptionRecord.getMessage().contains('Could not load versions'), exceptionRecord.getMessage());
+        }
+        Test.stopTest();
     }
 
     private static void assertHandled(Id recordId, String fileName, String base64Data, String expectedMessage) {
